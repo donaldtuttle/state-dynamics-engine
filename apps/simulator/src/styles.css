@@ -1148,3 +1148,80 @@ button {
   .mechanism-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
   .mechanism-chip { justify-content: center; letter-spacing: 0; }
 }
+
+/* The position and original run share the gold used for the field. */
+.timeline {
+  margin-bottom: 16px;
+  padding: 12px 15px;
+  background: #121212;
+  box-shadow: 0 0 0 1px rgb(232 213 154 / 22%);
+  color: var(--cyan);
+  font: 400 12px/1.5 "IBM Plex Sans", system-ui, sans-serif;
+}
+.timeline-head, .timeline-position, .timeline-actions, .timeline-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.timeline-head, .timeline-position { flex-wrap: wrap; }
+.timeline-head { justify-content: space-between; }
+.timeline-position { font: 500 11px/1.4 var(--mono); }
+.timeline strong, .timeline a, .footer-boundary a { color: var(--gold); }
+#timeline-tick { font-size: 13px; }
+.timeline .secondary-button { min-height: 32px; font-size: 11px; background: #1d1c19; }
+.timeline .secondary-button:hover:not(:disabled) { border-color: var(--gold); }
+.timeline .secondary-button:disabled { opacity: .55; cursor: default; }
+#compare-memory[aria-pressed="true"] { color: var(--bg); background: var(--gold); }
+#inspect-button { border-color: rgb(232 213 154 / 45%); color: var(--gold); }
+.timeline-controls { margin-top: 6px; }
+.timeline-controls .range { flex: 1; min-width: 0; margin: 0; accent-color: var(--gold); height: 30px; }
+.timeline p { margin: 5px 0 0; }
+#comparison, #inspect-fallback { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+#inspect-fallback a, #inspect-fallback button { margin-left: 6px; }
+#comparison-table { width: 100%; margin-top: 6px; border-collapse: collapse; font: 500 11px/1.4 var(--mono); }
+#comparison-table th, #comparison-table td { text-align: right; padding: 4px 2px; }
+#comparison-table th:first-child { text-align: left; }
+#comparison-table tbody tr { border-top: 1px solid var(--line); }
+#comparison-table tbody tr:first-child { color: var(--gold); }
+#comparison-table tbody tr:last-child { color: #51dfd2; }
+#field-canvas[aria-disabled="true"] { cursor: default; }
+.footer-boundary {
+  display: block;
+  border-top: 1px solid var(--line);
+  padding: 15px 20px;
+  color: var(--cyan);
+  font-size: 12px;
+}
+#blackboxPanel {
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #090909;
+  color: inherit;
+  overflow: hidden;
+}
+#blackboxPanel[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.blackbox-bar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: .35rem .75rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--gold);
+  font-size: .8rem;
+}
+#blackboxPanel iframe { display: block; width: 100%; height: 100%; border: 0; }
+html:has(#blackboxPanel[open]) { overflow: hidden; }
+@media (max-width: 560px) {
+  .timeline { padding: 10px; }
+  .timeline-actions { width: 100%; }
+  .timeline .secondary-button { min-height: 39px; padding-inline: 7px; font-size: 10px; }
+  .timeline-actions button { flex: 1; }
+  .timeline-position { justify-content: space-between; width: 100%; }
+  #comparison-table { font-size: 10px; }
+}

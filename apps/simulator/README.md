@@ -12,6 +12,29 @@ The full interface supports play, pause, single steps, reset, seed selection,
 input modes, one-step pulses, mechanism switches, diagnostics, event inspection,
 history summaries, JSON export, and in-browser replay verification.
 
+## Timeline and replay
+
+Drag the timeline or choose **-1** to pause and review recorded ticks. Tick 0
+is the initial state. Step 0 produces tick 1. **Play** and **+1** move through
+history until the last recorded tick. Choose **Latest** to return immediately.
+Input modes and new pulses are available again at the latest tick.
+
+**Compare memory** replays the recorded schedule from the start, flipping
+only memory recall. The table shows both paths at the cursor, with cumulative
+projection counts and the distance between the two vectors. **Go to difference**
+moves to the first unequal state. Summary writes stay as configured. Without
+summaries, recall has nothing to retrieve. Checks and exports always cover the
+original full run.
+
+On the public site, **Inspect in BlackBox** pauses the run and opens the
+[BlackBox reader](https://donaldtuttle.github.io/BlackBox-app/#state-dynamics)
+at the selected step. The Lab passes a v2 file in browser memory after the
+reader signals support. **Back to Lab** closes the inspector. The session is
+never put in the URL. Offline or on another host, save **Export trace JSON**
+and open it in BlackBox under **State Dynamics**. Keep saved files private.
+
+## Run settings and verification
+
 Changing a numeric setting or a mechanism after stepping starts a new run.
 Changing input mode and queuing pulses are captured in the replay schedule.
 The session retains at most 16,384 frames. Export and reset to start another run.

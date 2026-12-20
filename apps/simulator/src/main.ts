@@ -13,6 +13,8 @@ import {
 } from "./session.ts";
 import { FieldVisualizer } from "./visualizer.ts";
 import { createProjectionLedgerItem } from "./projection-ledger.ts";
+import { Timeline } from "./timeline.ts";
+import { openBlackBox } from "./blackbox.ts";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("Missing #app root");
@@ -45,6 +47,45 @@ app.innerHTML = `
           <button class="tab" role="tab" id="tab-operators" aria-controls="view-operators" aria-selected="false" tabindex="-1" data-view="operators">How it works</button>
           <button class="tab" role="tab" id="tab-verify" aria-controls="view-verify" aria-selected="false" tabindex="-1" data-view="verify">Verification</button>
         </nav>
+
+        <section class="card timeline" aria-label="Run timeline">
+          <div class="timeline-head">
+            <label for="timeline-range" class="timeline-position">
+              <strong id="timeline-tick">Tick 0 / 0</strong>
+              <span id="timeline-step">Initial state</span>
+            </label>
+            <div class="timeline-actions">
+              <button class="secondary-button" id="compare-memory" aria-pressed="false" aria-controls="comparison">Compare memory</button>
+              <button class="secondary-button" id="inspect-button" aria-describedby="timeline-help">Inspect in BlackBox</button>
+            </div>
+          </div>
+          <div class="timeline-controls">
+            <button class="secondary-button" id="previous-button" aria-label="Previous tick">-1</button>
+            <input id="timeline-range" class="range" type="range" min="0" max="0" value="0" step="1" aria-label="Timeline tick" aria-describedby="timeline-help">
+            <button class="secondary-button" id="latest-button">Latest</button>
+          </div>
+          <p id="timeline-help">Press Play or +1 to record ticks. Drag to review.</p>
+          <div id="inspect-fallback" role="status" hidden>
+            <span id="inspect-error"></span>
+            <a href="https://donaldtuttle.github.io/BlackBox-app/" target="_blank" rel="noopener noreferrer">Open BlackBox</a>
+            <button id="fallback-export" class="secondary-button">Save original JSON</button>
+          </div>
+          <div id="comparison" hidden>
+            <div class="timeline-head">
+              <strong id="first-difference" role="status"></strong>
+              <button class="secondary-button" id="jump-difference" hidden>Go to difference</button>
+            </div>
+            <p>Exploratory replay with the same seed, inputs, pulses and settings. Only memory recall changes.</p>
+            <table id="comparison-table" aria-label="Selected tick with and without memory recall">
+              <thead><tr><th>Recall</th><th>Coherence</th><th>Update</th><th>Projections</th></tr></thead>
+              <tbody>
+                <tr><th id="original-recall"></th><td id="original-coherence"></td><td id="original-update"></td><td id="original-projections"></td></tr>
+                <tr><th id="alternate-recall"></th><td id="alternate-coherence"></td><td id="alternate-update"></td><td id="alternate-projections"></td></tr>
+              </tbody>
+            </table>
+            <p id="state-distance"></p>
+          </div>
+        </section>
 
         <section class="view" id="view-field" role="tabpanel" aria-labelledby="tab-field" data-panel="field">
           <div class="field-layout">
@@ -260,7 +301,9 @@ app.innerHTML = `
       </aside>
     </div>
 
-    <footer class="footer-boundary">Experimental 12D state simulation. Compare mechanisms under identical seeds and inputs.</footer>
+    <footer class="footer-boundary">State Dynamics Lab uses v2 sessions. For the related v1 simulator, visit
+      <a href="https://donaldtuttle.github.io/R12-app/" target="_blank" rel="noopener noreferrer">R12 Simulator</a>.
+    </footer>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 `;
@@ -276,7 +319,10 @@ const visualizer = new FieldVisualizer(canvas);
 const runNonce = new Uint32Array(2);
 crypto.getRandomValues(runNonce);
 const runId = `state-dynamics-ui-${[...runNonce].map((value) => value.toString(16).padStart(8, "0")).join("")}`;
-let session: SimulationSession = createSession({ runId, seed: "0x51e1d" });
+const session: SimulationSession = createSession({ runId, seed: "0x51e1d" });
+let timeline = new Timeline(session.snapshot());
+let reviewTick: number | null = null;
+let replaying = false;
 let intervalMs = 180;
 let timer: number | undefined;
 let toastTimer: number | undefined;
@@ -412,28 +458,74 @@ function updateMesh(snapshot: SessionSnapshot): void {
   }));
 }
 
+function updateTimeline(snapshot: SessionSnapshot, live: SessionSnapshot): void {
+  const tick = snapshot.frameCount;
+  const slider = required<HTMLInputElement>("#timeline-range");
+  slider.max = String(live.frameCount);
+  slider.value = String(tick);
+  slider.disabled = live.frameCount === 0;
+  slider.setAttribute("aria-valuetext", `Tick ${tick} of ${live.frameCount}`);
+  text("#timeline-tick", `Tick ${tick} / ${live.frameCount}`);
+  text("#timeline-step", snapshot.latestFrame ? `Step ${snapshot.latestFrame.step} / ${timeline.stimulusAt(tick)}` : "Initial state");
+  required<HTMLButtonElement>("#latest-button").disabled = reviewTick === null;
+  required<HTMLButtonElement>("#previous-button").disabled = !tick;
+  required<HTMLButtonElement>("#inspect-button").disabled = !tick;
+  text("#timeline-help", !live.frameCount ? "Press Play or +1 to record ticks. Drag to review."
+    : reviewTick !== null ? "Reviewing history. Play or +1 advances to Latest. Checks and exports use the full original run."
+    : "Drag to pause and review. BlackBox and JSON exports use the full original run locally.");
+  required<HTMLButtonElement>("#compare-memory").setAttribute("aria-pressed", String(timeline.comparing));
+  required<HTMLElement>("#comparison").hidden = !timeline.comparing;
+  if (!timeline.comparing) return;
+
+  const first = timeline.firstDifference;
+  const message = first !== undefined ? `First difference at step ${first} (tick ${first + 1})`
+    : !snapshot.config.mechanisms.summaries ? "No recall available with history summaries off."
+    : !live.frameCount ? "Start the run to compare memory recall." : "No state difference in this run yet.";
+  const status = required<HTMLElement>("#first-difference");
+  if (status.textContent !== message) status.textContent = message;
+  required<HTMLButtonElement>("#jump-difference").hidden = first === undefined || first + 1 === tick;
+  const original = snapshot.latestFrame;
+  const alternate = timeline.comparisonAt(tick);
+  required<HTMLTableElement>("#comparison-table").hidden = !original || !alternate;
+  text("#state-distance", "");
+  if (!original || !alternate) return;
+  const enabled = snapshot.config.mechanisms.memory;
+  text("#original-recall", enabled ? "On / original" : "Off / original");
+  text("#alternate-recall", enabled ? "Off / replay" : "On / replay");
+  text("#original-coherence", format(original.coherenceScore, 5));
+  text("#original-update", format(original.updateMagnitude, 5));
+  text("#original-projections", snapshot.eventHistory.total);
+  text("#alternate-coherence", format(alternate.coherence, 5));
+  text("#alternate-update", format(alternate.update, 5));
+  text("#alternate-projections", alternate.projections);
+  const distance = alternate.distance ? alternate.distance.toPrecision(5) : "0";
+  text("#state-distance", `12D Euclidean distance at tick ${tick} = ${distance}. Projections count all events through this tick. JSON contains the original run only.`);
+}
+
 function updateTransport(snapshot: SessionSnapshot): void {
   const play = required<HTMLButtonElement>("#play-button");
-  play.textContent = snapshot.playing ? "Pause" : "Play";
-  play.setAttribute("aria-label", snapshot.playing ? "Pause simulation" : "Play simulation");
-  play.classList.toggle("is-running", snapshot.playing);
+  const playing = snapshot.playing || replaying;
+  play.textContent = playing ? "Pause" : "Play";
+  play.setAttribute("aria-label", playing ? "Pause simulation" : "Play simulation");
+  play.classList.toggle("is-running", playing);
   const atLimit = snapshot.frameCount >= snapshot.maxTicks;
-  required<HTMLButtonElement>("#pulse-button").disabled = atLimit;
-  canvas.setAttribute("aria-disabled", String(atLimit));
+  required<HTMLButtonElement>("#pulse-button").disabled = atLimit || reviewTick !== null;
+  canvas.setAttribute("aria-disabled", String(atLimit || reviewTick !== null));
   text("#status-tick", snapshot.currentState.t);
   text("#status-phase", snapshot.latestFrame?.phase ?? 0);
   text("#status-hash", snapshot.stateHash.slice(0, 8));
   const status = required<HTMLElement>("#status-mode");
-  const state = snapshot.latestFrame?.projectionTriggered ? "Basin projection" : snapshot.playing ? "live" : "paused";
+  const state = reviewTick !== null ? "review" : snapshot.latestFrame?.projectionTriggered ? "Basin projection" : snapshot.playing ? "live" : "paused";
   status.querySelector("strong")!.textContent = state;
   status.classList.toggle("live", snapshot.playing && !snapshot.latestFrame?.projectionTriggered);
   status.classList.toggle("projection", Boolean(snapshot.latestFrame?.projectionTriggered));
   text("#normalized-seed", `u32 ${snapshot.seed}`);
-  text("#inject-hint", snapshot.pulsePending ? "Input pulse queued for the next committed tick" : "Click or press Enter to queue a one-tick input pulse");
+  text("#inject-hint", reviewTick !== null ? "Return to Latest to queue a pulse" : snapshot.pulsePending ? "Input pulse queued for the next committed tick" : "Click or press Enter to queue a one-tick input pulse");
 }
 
 function updateModeButtons(snapshot: SessionSnapshot): void {
   document.querySelectorAll<HTMLButtonElement>(".mode-button").forEach((button) => {
+    button.disabled = reviewTick !== null;
     button.setAttribute("aria-pressed", String(button.dataset.mode === snapshot.persistentStimulus));
   });
 }
@@ -455,13 +547,16 @@ function updateControls(snapshot: SessionSnapshot): void {
 }
 
 function refresh(lastStep?: SessionStep): void {
-  const snapshot = session.snapshot();
-  if (verifiedSnapshotKey !== undefined && verifiedSnapshotKey !== verificationSnapshotKey(snapshot)) {
+  const live = session.snapshot();
+  if (lastStep) timeline.record(live);
+  const snapshot = reviewTick === null ? live : timeline.at(reviewTick);
+  if (verifiedSnapshotKey !== undefined && verifiedSnapshotKey !== verificationSnapshotKey(live)) {
     clearVerification("Session changed. Run checks again.");
   }
   const frames = snapshot.recentFrames;
   const latest = snapshot.latestFrame;
 
+  updateTimeline(snapshot, live);
   updateTransport(snapshot);
   updateModeButtons(snapshot);
   updateControls(snapshot);
@@ -472,9 +567,9 @@ function refresh(lastStep?: SessionStep): void {
   text("#input-value", format(latest?.inputStrength ?? snapshot.currentState.inputStrength));
   text("#basin-value", `basin ${safeBasinLabel(snapshot)}`);
   text("#pulse-count", `${snapshot.pulseCount} pulse${snapshot.pulseCount === 1 ? "" : "s"}`);
-  text("#summary-frames", snapshot.frameCount);
-  text("#summary-events", snapshot.eventHistory.total);
-  text("#summary-memorySummaries", snapshot.memorySummaries.length);
+  text("#summary-frames", live.frameCount);
+  text("#summary-events", live.eventHistory.total);
+  text("#summary-memorySummaries", live.memorySummaries.length);
   text("#run-recipe", `seed = ${String(snapshot.seedInput)}\nu32 = ${snapshot.seed}\nstimulus = ${snapshot.persistentStimulus}\nframes = ${snapshot.frameCount}\npulses = ${snapshot.pulseCount}\nthreshold = ${snapshot.config.projectionThreshold.toFixed(2)}`);
 
   const recent = frames.slice(-64);
@@ -503,7 +598,7 @@ function refresh(lastStep?: SessionStep): void {
     // The session does not expose its latest recall packet. Do not retrieve again.
     recall: null,
   });
-  canvas.setAttribute("aria-label", `Twelve-axis state view at tick ${snapshot.currentState.t}; coherence ${format(latest?.coherenceScore ?? snapshot.currentState.coherence)}; ${snapshot.pulsePending ? "pulse queued" : "activate to queue a pulse"}.`);
+  canvas.setAttribute("aria-label", `Twelve-axis state view at tick ${snapshot.currentState.t}; coherence ${format(latest?.coherenceScore ?? snapshot.currentState.coherence)}; ${reviewTick !== null ? "reviewing history" : snapshot.pulsePending ? "pulse queued" : "activate to queue a pulse"}.`);
 }
 
 function stopTimer(): void {
@@ -511,10 +606,38 @@ function stopTimer(): void {
   timer = undefined;
 }
 
+function resetTimeline(initial: SessionSnapshot): void {
+  const compare = timeline.comparing;
+  timeline = new Timeline(initial);
+  timeline.setComparing(compare);
+  reviewTick = null;
+  replaying = false;
+  required<HTMLElement>("#inspect-fallback").hidden = true;
+}
+
+function seek(tick: number, keepPlaying = false): void {
+  const live = session.pause();
+  reviewTick = tick >= live.frameCount ? null : Math.max(0, tick);
+  replaying = keepPlaying && reviewTick !== null;
+  if (!replaying) stopTimer();
+  refresh();
+}
+
+function togglePlayback(): void {
+  if (reviewTick === null) session.togglePlaying();
+  else replaying = !replaying;
+  refresh();
+  syncTimer();
+}
+
 function syncTimer(): void {
   stopTimer();
-  if (!session.snapshot().playing) return;
+  if (!replaying && !session.snapshot().playing) return;
   timer = window.setInterval(() => {
+    if (reviewTick !== null) {
+      seek(reviewTick + 1, true);
+      return;
+    }
     const step = session.tick();
     if (step) refresh(step);
     const after = session.snapshot();
@@ -529,7 +652,7 @@ function syncTimer(): void {
 
 function resetSession(seed?: string | number, playing?: boolean): void {
   try {
-    session.reset({ seed, playing });
+    resetTimeline(session.reset({ seed, playing }));
     clearVerification("Run reset. Run checks to verify this session.");
     refresh();
     syncTimer();
@@ -542,7 +665,7 @@ function resetSession(seed?: string | number, playing?: boolean): void {
 function applyConfigAndRestart(patch: LiveConfigPatch): void {
   const wasPlaying = session.snapshot().playing;
   session.pause();
-  session.updateConfig(patch);
+  resetTimeline(session.updateConfig(patch));
   if (wasPlaying) session.play();
   refresh();
   syncTimer();
@@ -552,7 +675,7 @@ function applyConfigAndRestart(patch: LiveConfigPatch): void {
 function setMechanismAndRestart(key: keyof Mechanisms, enabled: boolean): void {
   const wasPlaying = session.snapshot().playing;
   session.pause();
-  session.setMechanisms({ [key]: enabled });
+  resetTimeline(session.setMechanisms({ [key]: enabled }));
   if (wasPlaying) session.play();
   refresh();
   syncTimer();
@@ -560,6 +683,7 @@ function setMechanismAndRestart(key: keyof Mechanisms, enabled: boolean): void {
 }
 
 function queuePulse(clientX?: number, clientY?: number): void {
+  if (reviewTick !== null) return showToast("Return to Latest to queue a pulse.");
   try {
     session.queuePulse();
     if (clientX !== undefined && clientY !== undefined) visualizer.markPulse(clientX, clientY);
@@ -618,6 +742,7 @@ function renderCompliance(report: ComplianceReport, snapshot: SessionSnapshot): 
 }
 
 function stepOnce(): void {
+  if (reviewTick !== null) return seek(reviewTick + 1);
   try {
     refresh(session.step());
     if (!session.snapshot().playing) syncTimer();
@@ -652,12 +777,22 @@ required<HTMLButtonElement>("#controls-toggle").addEventListener("click", (event
   button.textContent = expanded ? "Hide parameters" : "Show parameters";
 });
 
-required<HTMLButtonElement>("#play-button").addEventListener("click", () => {
-  session.togglePlaying();
+required<HTMLInputElement>("#timeline-range").addEventListener("input", (event) => {
+  seek((event.currentTarget as HTMLInputElement).valueAsNumber);
+});
+required<HTMLButtonElement>("#previous-button").addEventListener("click", () => {
+  seek((reviewTick ?? session.snapshot().frameCount) - 1);
+});
+required<HTMLButtonElement>("#latest-button").addEventListener("click", () => seek(session.snapshot().frameCount));
+required<HTMLButtonElement>("#compare-memory").addEventListener("click", () => {
+  timeline.setComparing(!timeline.comparing);
   refresh();
-  syncTimer();
+});
+required<HTMLButtonElement>("#jump-difference").addEventListener("click", () => {
+  if (timeline.firstDifference !== undefined) seek(timeline.firstDifference + 1);
 });
 
+required<HTMLButtonElement>("#play-button").addEventListener("click", togglePlayback);
 required<HTMLButtonElement>("#step-button").addEventListener("click", stepOnce);
 required<HTMLButtonElement>("#reset-button").addEventListener("click", () => resetSession(required<HTMLInputElement>("#seed-input").value));
 required<HTMLButtonElement>("#new-seed-button").addEventListener("click", () => {
@@ -709,18 +844,37 @@ canvas.addEventListener("keydown", (event) => {
 });
 required<HTMLButtonElement>("#pulse-button").addEventListener("click", () => queuePulse());
 
-required<HTMLButtonElement>("#export-button").addEventListener("click", () => {
+function traceFile(): File {
   const data = session.exportData();
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
+  const name = `state-dynamics-${String(data.seedInput).replace(/[^a-z0-9_-]+/gi, "_")}-${data.frameCount}.json`;
+  return new File([JSON.stringify(data, null, 2)], name, { type: "application/json" });
+}
+
+function exportTrace(): void {
+  const file = traceFile();
+  const url = URL.createObjectURL(file);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `state-dynamics-${String(data.seedInput).replace(/[^a-z0-9_-]+/gi, "_")}-${data.frameCount}.json`;
+  link.download = file.name;
   document.body.append(link);
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
   showToast("Trace export created from the current deterministic session.");
+}
+
+required<HTMLButtonElement>("#export-button").addEventListener("click", exportTrace);
+required<HTMLButtonElement>("#fallback-export").addEventListener("click", exportTrace);
+required<HTMLButtonElement>("#inspect-button").addEventListener("click", () => {
+  const tick = reviewTick ?? session.snapshot().frameCount;
+  if (!tick) return;
+  seek(tick);
+  const fallback = required<HTMLElement>("#inspect-fallback");
+  fallback.hidden = true;
+  openBlackBox(traceFile(), (message) => {
+    text("#inspect-error", message);
+    fallback.hidden = false;
+  }, tick - 1);
 });
 
 required<HTMLButtonElement>("#run-checks-button").addEventListener("click", () => {
@@ -744,14 +898,12 @@ required<HTMLButtonElement>("#run-checks-button").addEventListener("click", () =
 });
 
 window.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented) return;
+  if (event.defaultPrevented || document.querySelector("#blackboxPanel[open]")) return;
   const target = event.target as HTMLElement | null;
   if (target?.closest("input, textarea, select, button, a[href], [role='button'], [contenteditable='true']")) return;
   if (event.code === "Space") {
     event.preventDefault();
-    session.togglePlaying();
-    refresh();
-    syncTimer();
+    togglePlayback();
   } else if (event.code === "ArrowRight") {
     event.preventDefault();
     stepOnce();
