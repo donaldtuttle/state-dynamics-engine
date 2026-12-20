@@ -43,6 +43,31 @@ smoothed state. The diagnostic hash is `1559e90f`. No basin projection had
 fired. Click the screenshot to open the lab. This is one real run, not a
 comparison score.
 
+### See when memory makes a difference
+
+In [State Dynamics Lab](https://donaldtuttle.github.io/state-dynamics-engine/simulator/),
+start a fresh run with the default seed `0x51e1d` and **periodic** input.
+Play past tick 14, pause and choose **Compare memory**. The replay uses the
+same seed, settings and inputs with memory recall switched off. Select
+**Go to difference**. The first change in the twelve coordinates occurs at
+tick 14 (step 13). Drag the timeline back one tick to see where the paths
+still agree. A difference alone says nothing about task performance.
+
+Choose **Inspect in BlackBox** to explore the complete run at that point.
+[BlackBox](https://donaldtuttle.github.io/BlackBox-app/#state-dynamics)
+can also open **Export trace JSON** files locally. Use **Show parameters**
+to reveal the export control on small screens.
+
+### Which simulator should I open?
+
+- **State Dynamics Lab** is the current interface for this engine. It writes
+  `state-dynamics-session/v2` files with engineering names and a projection ledger.
+- The [QOSMOS R12 Simulator](https://donaldtuttle.github.io/R12-app/) uses
+  the original `qoft-simulator-session/v1` format. The two simulators share a
+  history and use separate state identifiers. Compare each trace with its
+  own replay checks in BlackBox. [Migration notes](docs/MIGRATION.md)
+  explain the compatibility boundary.
+
 ## What the 12 numbers are
 
 They are abstract simulation coordinates. They do not have physical units, and
