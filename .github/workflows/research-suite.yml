@@ -1,0 +1,66 @@
+name: Research Suite
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  anchors:
+    name: Replay and Meter (${{ matrix.browser }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - name: Check out R12-app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: donaldtuttle/R12-app
+          ref: 3fe2b96d60485ffd536b4efadf3034339f922686
+          path: R12-app
+          persist-credentials: false
+      - name: Check out BlackBox-app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: donaldtuttle/BlackBox-app
+          ref: 86310d7ab94bd82c7499496dae7655cd1dce5232
+          path: BlackBox-app
+          persist-credentials: false
+      - name: Check out AI-Meter-app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: donaldtuttle/AI-Meter-app
+          ref: a2b7e8879b1d67d52bc9d55be6194364cb055324
+          path: AI-Meter-app
+          persist-credentials: false
+      - name: Check out state-dynamics-engine
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: state-dynamics-engine
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.24.0'
+      - name: Check app sources and suite integrity
+        run: |
+          (cd BlackBox-app && python3 build.py && git diff --exit-code -- index.html)
+          python3 R12-app/tools/build-suite.py --meter AI-Meter-app --blackbox BlackBox-app --check
+      - name: Build the reference Lab
+        working-directory: state-dynamics-engine
+        run: |
+          npm ci
+          npm --prefix apps/simulator ci
+          npm --prefix apps/simulator run check
+      - name: Install locked browser harness
+        working-directory: R12-app/checks
+        run: |
+          npm ci --ignore-scripts
+          node node_modules/playwright/cli.js install --with-deps ${{ matrix.browser }}
+      - name: Check every state hash, exact replay and all 256 paired observer seeds
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          node R12-app/checks/golden.cjs R12-app/suite.html state-dynamics-engine/apps/simulator/dist "$BROWSER"
+          node R12-app/checks/meter.cjs R12-app/suite.html "$BROWSER"
