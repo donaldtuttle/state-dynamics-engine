@@ -64,3 +64,9 @@ jobs:
         run: |
           node R12-app/checks/golden.cjs R12-app/suite.html state-dynamics-engine/apps/simulator/dist "$BROWSER"
           node R12-app/checks/meter.cjs R12-app/suite.html "$BROWSER"
+      - name: Rebuild the shared module and test paired experiments
+        working-directory: state-dynamics-engine/apps/simulator
+        run: |
+          node batch/build.cjs ../../../AI-Meter-app/recall.html ../../../BlackBox-app/v2/engine.js --check
+          node batch/stats.test.cjs
+          node batch/core-test.cjs ../../../AI-Meter-app/recall.html ../../../BlackBox-app/v2/engine.js ../../../R12-app/checks

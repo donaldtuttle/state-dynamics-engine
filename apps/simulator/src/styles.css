@@ -1225,3 +1225,11 @@ html:has(#blackboxPanel[open]) { overflow: hidden; }
   .timeline-position { justify-content: space-between; width: 100%; }
   #comparison-table { font-size: 10px; }
 }
+
+/* The Batch control belongs to the timeline. Keep all three actions accessible. */
+.timeline .timeline-actions { flex-wrap: wrap; }
+#open-batch { color: var(--gold); border-color: rgb(232 213 154 / 0.45); }
+@media (max-width: 640px) {
+  .timeline .timeline-actions { display: flex; width: 100%; gap: 6px; }
+  .timeline .timeline-actions button { flex: 1 1 auto; min-width: 0; }
+}
