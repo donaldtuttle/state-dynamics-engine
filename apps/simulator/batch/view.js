@@ -321,7 +321,7 @@ function mountBatch(root, api) {
                   <tr>
                     <th scope="col">Arm<small>Seeds with &Delta;&rho; &lt; 0</small></th>
                     <th scope="col">Mean &Delta;&rho;<small>Internal alignment</small></th>
-                    <th scope="col">Mean &Delta; error<small>External prediction</small></th>
+                    <th scope="col">Mean &Delta; error<small>Input tracking</small></th>
                   </tr>
                 </thead>
                 <tbody id="controlRows"></tbody>
@@ -390,7 +390,7 @@ function mountBatch(root, api) {
     return el
   }
   const metricNames = {
-    coherence:'Coherence (\u03c1) \u00b7 internal', prediction:'Prediction error \u00b7 external',
+    coherence:'Coherence (\u03c1) \u00b7 internal', prediction:'Input-tracking error (identity forecast)',
     confidence:'Smoothing confidence / P_Conf',
     update:'Update magnitude', drift:'Drift', entropy:'Entropy',
     events:'Projection / collapse rate', distance:'12D Euclidean distance'
@@ -402,7 +402,7 @@ function mountBatch(root, api) {
   }
   const metricHelp = {
     coherence:'Coherence (\u03c1) is an internal measure of state-input alignment and steering. Alone, it cannot establish memory utility or correctness.',
-    prediction:'External prediction error is the mean 12D Euclidean distance from the entering state to the raw input at that step, before any update, noise or recall. Lower is better. It does not measure token correctness.'
+    prediction:'Input-tracking error (identity forecast) compares the entering state with the raw 12D input before noise, recall or updates. Lower means closer tracking. A smaller state can reduce this distance without learning anything useful. This score does not measure answer quality.'
   }
   const dash='\u2014', mid=' \u00b7 ', delta='\u0394'
   const label = (n,s) => n+' '+s+(n===1?'':'s')
@@ -711,11 +711,11 @@ function mountBatch(root, api) {
       '. Two-sided tests omit zero differences. Wilcoxon method '+(rank||dash)+'. '+dash+' means unavailable.')
     histogram()
   }
-  function showControls() {
+  function showControls(excludedCount) {
     const {controls,controlAudit:audit}=report
     $('control-results').hidden=!controls
     if(!controls)return
-    set('controlN','8 arms'+mid+label(report.rows.length,'seed'))
+    set('controlN','8 arms'+mid+label(report.rows.length,'seed')+(excludedCount?mid+excludedCount+' excluded':''))
     set('controlScope','Primary outcome for Recall OFF vs ON is '+metricNames[activePlan.primary]+
       '. All other outcomes and control contrasts are exploratory.')
     set('controlGuide',metricHelp.coherence+' '+metricHelp.prediction+predictionHelp())
@@ -770,7 +770,7 @@ function mountBatch(root, api) {
     set('exclusionLabel',excludedCount===excluded.length?'Excluded seeds ('+excludedCount+')':'Exclusions and source checks')
     $('reasons').replaceChildren(...excluded.map(item=>node('li','Seed '+item.seed+
       (item.sourceOnly?' (outside the selected seeds)':'')+mid+item.error)))
-    showControls()
+    showControls(excludedCount)
     $('distribution').hidden=$('allMetrics').hidden=!rows.length||!summary
     if($('distribution').hidden)return
     const keys=[plan.primary,...Object.keys(metricNames).filter(k=>k!==plan.primary)]

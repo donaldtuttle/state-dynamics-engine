@@ -171,7 +171,8 @@ test('fixed-token Meter anchor across all 256 independent observer seeds', () =>
     rows.push(r);
     deltas.push(r.delta.coherence);
   }
-  checkBenchmark(rows, [-0.045181973, -0.000017477, -0.000100109, 0.000010162, -0.000009734, -0.047177192, -0.093359172]);
+  checkBenchmark(rows, [-0.045181973, -0.000017477, -0.000100109, 0.000010162, -0.000009734, -0.047177192, -0.093359172],
+    {off:-0.014873764, const:-0.015366849});
   assert.equal(deltas.length, anchor.nSeeds);
   assert.equal(deltas.filter(d => d < 0).length, anchor.negative);
   assert.equal((deltas.reduce((a,b) => a + b) / deltas.length).toFixed(6), anchor.meanDelta6);
@@ -216,7 +217,7 @@ test('rejects an invalid seed, intervention, measurement range or input mode', (
 
 // Reference values independently obtained with a separate injection harness
 // using the same fixed synthetic sequence. One number per paired seed.
-function checkBenchmark(rows, means) {
+function checkBenchmark(rows, means, tracking) {
   const order = ['off','selfavg','echo','random','least','const','negate'];
   const stats = load(read(resolve(__dirname,'stats.js')) + '\nreturn createStats();');
   const it = stats.benchmark(rows, anchor.bootstrapSeed);
@@ -235,10 +236,13 @@ function checkBenchmark(rows, means) {
     assert.ok(Math.abs(coherence.mean - means[i]) < 1e-9, key);
     assert.equal(coherence.n, 256);
     assert.equal(prediction.n, 256);
+    if (Object.hasOwn(tracking, key)) {
+      assert.ok(Math.abs(prediction.mean - tracking[key]) < 1e-9, key + ' tracking delta');
+      assert.equal(prediction.negative, 256);
+    }
     console.log(key, 'mean, interval, negatives', coherence.mean, coherence.ci, coherence.negative,
-      'external error change', prediction.mean, prediction.ci, prediction.negative);
+      'input-tracking error change', prediction.mean, prediction.ci, prediction.negative);
   }
-  assert.equal(arms.off.prediction.negative, 256);
   assert.equal(arms.off.coherence.negative, 256);
   assert.ok(Math.abs(arms.selfavg.coherence.mean) < 0.0002);
   assert.ok(Math.abs(arms.echo.coherence.mean) < 0.0002);
@@ -251,10 +255,20 @@ test('independent Mulberry32 seed list with matched strengths', () => {
   assert.equal(new Set(seeds).size, 256);
   const p = prepare(null);
   const rows = seeds.map(seed => run(p, seed, {intervention:'recall', k:118, a:119, b:159}));
-  checkBenchmark(rows, [-0.045282815,-0.000019308,-0.000101980,0.000013688,0.000009163,-0.045493686,-0.093906320]);
+  // A zero vector needs no history. Its error is the clean input norm.
+  const mean = xs => xs.reduce((a,b) => a+b, 0) / xs.length;
+  const zero = mean(p.schedule.slice(119).map(x => Math.hypot(...x)));
+  assert.equal(zero.toFixed(6), '0.938668');
+  for (const [key, expected] of [['recall','1.147409'],['off','1.132504'],['const','1.132662']]) {
+    const error = mean(rows.map(row => row.controls[key].prediction));
+    assert.equal(error.toFixed(6), expected);
+    assert.ok(zero < error);
+  }
+  checkBenchmark(rows, [-0.045282815,-0.000019308,-0.000101980,0.000013688,0.000009163,-0.045493686,-0.093906320],
+    {off:-0.014905583, const:-0.014747495});
 });
 
-test('forecast uses the incoming state and raw stimulus before noise and intervention', () => {
+test('input-tracking error uses the incoming state and raw stimulus before noise and intervention', () => {
   const p = prepare(null), seed = 120202;
   const ctx = meter.initCtx('local', seed);
   let state = meter.initPsi('token', seed);

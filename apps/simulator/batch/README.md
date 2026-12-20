@@ -1,8 +1,10 @@
-# Batch Experiments 1.1.0
+# Batch Experiments 1.1.1
 
 ## Changelog
 
-Version 1.1 adds six direction controls to the recall pair, pre-injection prediction error, per-control intervals and counts, and a norm audit. All eight arms appear together when the source has recall enabled. The CSV retains one row per seed. Manifests record the control rules and compare all summaries, norm checks and the CSV digest on rerun. A manifest requires its originating build. Use the original build for a 1.0 manifest.
+Version 1.1.1 clarifies what the tracking score measures. The calculation and export keys (prediction and deltaPrediction) are unchanged. The browser matrix now also runs on pushes to main. For manifests from 1.1.0 use the [original build](https://github.com/donaldtuttle/state-dynamics-engine/tree/1779c6c3bdc7b52b279c05876bb7854bdfb67ce2/apps/simulator).
+
+Version 1.1 adds six direction controls to the recall pair, input-tracking error, per-control intervals and counts, and a norm audit. All eight arms appear together when the source has recall enabled. The CSV retains one row per seed. Manifests record the control rules and compare all summaries, norm checks and the CSV digest on rerun. A manifest requires its originating build. Use the original build for a 1.0 manifest.
 
 The Lab and Recall comparison use one offline module. Open Batch, choose the current Lab (including an unstarted configuration), a native export, a Meter recording or the synthetic Meter demo. Choose a primary metric before starting. Every other outcome is exploratory. Reopening the Lab after advancing it takes a fresh snapshot. Results are held in memory only.
 
@@ -21,7 +23,11 @@ If a store-free direction recovers most of the coherence gain, internal alignmen
 
 **Internal coherence** measures state-input alignment and steering, with contributions from input strength, update magnitude and prior coherence. The input includes recall. Coherence alone establishes neither useful memory nor correctness.
 
-**External prediction error** uses the identity forecast. At step t the entering 12D latent, determined by observations through t-1, predicts the clean input at t. Score their Euclidean distance before adding adaptive noise or recall and before updating the state. Lower is better. The first post-cutoff prediction is shared. With k=118 a recall effect on prediction error is first possible at 120. Meter uses the fixed token-derived vector. Native sessions use the unmodified stimulus generator with its own per-step seed. An input fork changes the target, so compare that error cautiously. This score tests tracking of the observed signal. It does not test model answers, generated tokens or held-out prompts.
+**Input-tracking error (identity forecast)** treats the entering 12D state as a guess for the current raw input. We measure their Euclidean distance before adding noise or recall and before updating the state. Lower means a closer match. With identical inputs, the first post-cutoff error is shared. After a cutoff at 118 the arms can first differ at 120. Meter uses a fixed token-derived input. A native input fork changes the target itself.
+
+Self-steering can raise coherence while increasing tracking error. With the 256 seeds drawn by Mulberry32 from 0x20261220, turning recall off changed mean tracking error by -0.014906. An unrelated fixed direction matched to the Recall ON norm changed it by -0.014747. Both reduced error for all 256 seeds. This similarity depends on the seeds and sequence.
+
+On those same steps, a constant zero vector scores 0.938668 mean error, below Recall ON (1.147409), OFF (1.132504) and fixed direction (1.132662). Zero uses no history. A smaller state can reduce this distance even when it supplies no useful forecast. Neither score establishes whether stored content helps on an independent task. That requires a separate outcome, such as forecasting a held-out continuation of a repeating sequence against a memory-free baseline.
 
 ## Matched controls
 
@@ -61,10 +67,13 @@ Save both CSV and the JSON manifest. For a private source, select the same file 
 Build with the pinned files from AI-Meter-app at a2b7e8879b1d67d52bc9d55be6194364cb055324 and BlackBox-app at 86310d7ab94bd82c7499496dae7655cd1dce5232. From apps/simulator, with sibling checkouts, run
 
 ```sh
+node batch/check-v1.cjs ../../../R12-app/index.html ../../../AI-Meter-app/index.html ../../../AI-Meter-app/recall.html
 node batch/build.cjs ../../../AI-Meter-app/recall.html ../../../BlackBox-app/v2/engine.js --check
 node batch/stats.test.cjs
 node batch/core-test.cjs ../../../AI-Meter-app/recall.html ../../../BlackBox-app/v2/engine.js ../../../R12-app/checks
 ```
+
+The drift check verifies all three native v1 copies against the digest of the type-stripped reference. The two token adapters can differ only at the input read. To reproduce the reference digest locally, append the path to qoft-calculus src/engine.ts at 0f440d8 to the check-v1.cjs command under Node 24.24.0. No reference checkout is needed for routine checks.
 
 Omit --check to regenerate public/assets/batch.js. The generator checks both source digests and records the engine commits and build digest. Consumers pin the shared commit and compare the generated bundle byte for byte.
 
@@ -73,4 +82,4 @@ Omit --check to regenerate public/assets/batch.js. The generator checks both sou
 - [x] Engine code, transitions, RNG, native seed interpretation and state hashes
 - [x] Native exports, original observer, session formats and replay contracts
 - [x] Recordings, frozen experiments, archives and downloads
-- [x] Live deployments and the scope reserved for Phases 2 through 5
+- [x] Features reserved for Phases 2 through 5

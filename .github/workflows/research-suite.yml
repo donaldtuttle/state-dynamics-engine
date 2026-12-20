@@ -1,5 +1,7 @@
 name: Research Suite
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -47,6 +49,8 @@ jobs:
         run: |
           (cd BlackBox-app && python3 build.py && git diff --exit-code -- index.html)
           python3 R12-app/tools/build-suite.py --meter AI-Meter-app --blackbox BlackBox-app --check
+      - name: Compare the simulator and both token adapters to pinned v1
+        run: node state-dynamics-engine/apps/simulator/batch/check-v1.cjs R12-app/index.html AI-Meter-app/index.html AI-Meter-app/recall.html
       - name: Build the reference Lab
         working-directory: state-dynamics-engine
         run: |

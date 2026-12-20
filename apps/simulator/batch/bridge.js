@@ -100,7 +100,7 @@ function createController(current) {
         unit:'seed',primary:job.plan.primary,exploratory:runner.metrics.filter(k=>k!==job.plan.primary),
         direction:'intervention minus baseline',eventScale:'events per step; raw counts also in CSV',
         distance:'Euclidean separation per step against the same-seed baseline, nonnegative',
-        prediction:'L2 of entering latent vs current clean 12D observation, before noise, recall or update. Lower is better.',
+        prediction:'Input-tracking error (identity forecast). L2 of entering latent vs current clean 12D observation before noise, recall or update. Lower means closer tracking.',
         coherence:'Internal state-input alignment and steering. Alone it cannot establish memory utility or correctness.',
         controls:result.controls,controlAudit:result.controlAudit,
         controlProtocol:result.controls ? {
