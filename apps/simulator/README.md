@@ -12,6 +12,10 @@ The full interface supports play, pause, single steps, reset, seed selection,
 input modes, one-step pulses, mechanism switches, diagnostics, event inspection,
 history summaries, JSON export, and in-browser replay verification.
 
+## Batch recall benchmark
+
+Select **Batch** and choose an input and a primary outcome. **Recall off + controls** compares eight paths per observer seed. Internal coherence can increase when the observer steers itself. Compare it with the external error of the incoming state against the next raw input. Lower error means closer tracking. The [methods and examples](batch/README.md) explain what these scores can establish.
+
 ## Timeline and replay
 
 Drag the timeline or choose **-1** to pause and review recorded ticks. Tick 0

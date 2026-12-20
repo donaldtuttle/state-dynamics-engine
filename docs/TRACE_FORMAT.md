@@ -71,8 +71,11 @@ hex characters. The hashed text is:
 id|t|v1,v2,...,v12|coherence|inputStrength|basinId
 ```
 
-Each latent component, coherence, and input strength is formatted with six
-digits after the decimal. A missing basin id is written as `-1`.
+`hashState()` calls `toFixed(6)` on each of the 12 latent components,
+`coherence`, and `inputStrength` when constructing the hash text. It uses
+the state id, tick, and basin id directly, with `-1` for a missing basin id.
+This formatting leaves the state and exported JSON numbers unchanged.
+The full replay check applies no six-decimal rounding or tolerance.
 
 The hash includes the state id. The default id is `state`, so a renamed id
 changes the hash even when the numbers do not. That is why migration hashes

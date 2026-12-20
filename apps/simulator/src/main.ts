@@ -55,6 +55,7 @@ app.innerHTML = `
               <span id="timeline-step">Initial state</span>
             </label>
             <div class="timeline-actions">
+              <button class="secondary-button" id="open-batch" aria-haspopup="dialog">Batch</button>
               <button class="secondary-button" id="compare-memory" aria-pressed="false" aria-controls="comparison">Compare memory</button>
               <button class="secondary-button" id="inspect-button" aria-describedby="timeline-help">Inspect in BlackBox</button>
             </div>
@@ -898,7 +899,7 @@ required<HTMLButtonElement>("#run-checks-button").addEventListener("click", () =
 });
 
 window.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented || document.querySelector("#blackboxPanel[open]")) return;
+  if (event.defaultPrevented || document.querySelector("#blackboxPanel[open], #batch-dialog[open]")) return;
   const target = event.target as HTMLElement | null;
   if (target?.closest("input, textarea, select, button, a[href], [role='button'], [contenteditable='true']")) return;
   if (event.code === "Space") {
@@ -918,3 +919,13 @@ window.addEventListener("beforeunload", () => {
 });
 
 refresh();
+
+// The standalone module is also embedded, byte for byte, in Recall comparison.
+// Pause at the visible tick before taking the full original session snapshot.
+const batchButton = required<HTMLButtonElement>("#open-batch");
+batchButton.addEventListener("click", () => seek(reviewTick ?? session.snapshot().frameCount));
+const batch = (window as Window & {
+  ResearchBatch?: { install: (button: HTMLButtonElement, current: () => unknown) => void };
+}).ResearchBatch;
+if (!batch) batchButton.hidden = true;
+else batch.install(batchButton, () => session.exportData());
