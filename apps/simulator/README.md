@@ -14,7 +14,7 @@ history summaries, JSON export, and in-browser replay verification.
 
 ## Batch recall benchmark
 
-Select **Batch** and choose an input and a primary outcome. **Recall off + controls** compares eight paths per observer seed. Internal coherence can increase when the observer steers itself. Compare it with the external error of the incoming state against the next raw input. Lower error means closer tracking. The [methods and examples](batch/README.md) explain what these scores can establish.
+Select **Batch** and choose an input and a primary outcome. **Recall off + controls** compares eight paths per observer seed. Coherence can rise when the observer steers itself. **Input-tracking error (identity forecast)** measures how closely the entering state matches the current raw input. Lower means closer tracking. Neither score measures whether stored information helps on a separate task. See [methods and examples](batch/README.md).
 
 ## Timeline and replay
 
