@@ -1,6 +1,7 @@
 // Paired inference over seeds. This function is also serialized into the worker.
 function createStats() {
   const keys = ["coherence", "confidence", "update", "drift", "entropy", "events", "distance"];
+  const modes = ["recall", "off", "selfavg", "echo", "random", "least", "const", "negate"];
   const bootstrap = Object.freeze({
     resamples: 10000, level: 0.95, method: "paired percentile (type 7)",
     prng: "xoshiro128** (Weyl32 + fmix32 seeding)",
@@ -147,23 +148,61 @@ function createStats() {
     return { scaled, scale, summary };
   }
 
-  function* summarize(rows, bootstrapSeed) {
+  function* benchmark(rows, bootstrapSeed) {
     if (!Number.isInteger(bootstrapSeed) || bootstrapSeed < 0 || bootstrapSeed > 0xffffffff) {
       throw new RangeError("Bootstrap seed must be an unsigned 32-bit integer.");
     }
     const n = rows.length;
-    const columns = keys.map(key => describe(rows.map((row, i) => {
-      const v = row.delta[key];
-      if (!Number.isFinite(v)) throw new TypeError("Invalid " + key + " delta at row " + i);
-      return v === 0 ? 0 : v;
-    })));
-    const result = Object.fromEntries(keys.map((key, j) => [key, columns[j].summary]));
+    const hasControls = rows.some(row => row.controls != null);
+    const hasPrediction = hasControls || rows.some(row => Object.hasOwn(row.delta, "prediction"));
+    const columns = [];
+    function column(label, get) {
+      const data = describe(Array.from(rows, (row, i) => {
+        const v = get(row);
+        if (!Number.isFinite(v)) throw new TypeError("Invalid " + label + " delta at row " + i);
+        return v === 0 ? 0 : v;
+      }));
+      if (n && data.summary.min === data.summary.max) {
+        data.summary.ci = [data.summary.min, data.summary.max];
+      } else {
+        columns.push(data);
+      }
+      return data.summary;
+    }
+    const metrics = hasPrediction ? [...keys, "prediction"] : keys;
+    const summary = Object.fromEntries(metrics.map(key => [key, column(key, row => row.delta[key])]));
+    const result = { summary, controls: null };
+    if (hasControls) {
+      // Missing arms invalidate the paired sample. Never drop a seed for only
+      // one contrast or infer the available modes from the first row.
+      rows.forEach((row, i) => {
+        for (const mode of modes) {
+          const arm = row.controls?.[mode];
+          if (!arm || !Number.isFinite(arm.coherence) || !Number.isFinite(arm.prediction)
+              || typeof arm.hash !== "string" || !arm.hash) {
+            throw new TypeError("Incomplete " + mode + " control at row " + i);
+          }
+          if (mode === "recall" && (arm.deltaCoherence !== 0 || arm.deltaPrediction !== 0)) {
+            throw new TypeError("Nonzero recall baseline at row " + i);
+          }
+          if (mode === "off" && (arm.deltaCoherence !== row.delta.coherence || arm.deltaPrediction !== row.delta.prediction)) {
+            throw new TypeError("Off control disagrees with the paired delta at row " + i);
+          }
+        }
+      });
+      result.controls = Object.fromEntries(modes.map(mode => [mode, mode === "off" ? {
+        coherence: summary.coherence, prediction: summary.prediction,
+      } : {
+        coherence: column(mode + " coherence", row => row.controls[mode].deltaCoherence),
+        prediction: column(mode + " prediction", row => row.controls[mode].deltaPrediction),
+      }]));
+    }
     if (!n) return result;
     const draw = randomIndex(bootstrapSeed, n);
     const resamples = columns.map(() => new Float64Array(bootstrap.resamples));
     const indices = new Uint32Array(n);
     for (let b = 0; b < bootstrap.resamples; b++) {
-      // Reuse each draw across every metric, retaining the paired seed rows.
+      // Reuse each draw across every metric and control in the same seed order.
       for (let i = 0; i < n; i++) indices[i] = draw();
       for (let j = 0; j < columns.length; j++) {
         const data = columns[j].scaled;
@@ -179,5 +218,10 @@ function createStats() {
     });
     return result;
   }
-  return { summarize, bootstrap };
+
+  function* summarize(rows, bootstrapSeed) {
+    const { summary } = yield* benchmark(rows, bootstrapSeed);
+    return summary;
+  }
+  return { summarize, benchmark, bootstrap };
 }

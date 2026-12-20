@@ -114,7 +114,76 @@ function createCore() {
     };
   }
 
-  function arm(p, seed) {
+  const controls = ['selfavg', 'echo', 'random', 'least', 'const', 'negate'];
+  const magnitude = v => Math.sqrt(v.reduce((s, x) => s + x * x, 0));
+  const scaled = (v, k) => v.map(x => x * k);
+  const errorOf = (prediction, raw) => magnitude(prediction.map((x,j) => x - raw[j]));
+
+  // Read only the reference arm's injected vector. Retrieval depends on the
+  // entering state and prior summaries, never on the current observation.
+  function reference(api, state, context) {
+    const rec = api.recall(state, context);
+    if (!rec) return { vector: null, norm: 0 };
+    const vector = scaled(rec.latent, 0.25 * rec.similarity);
+    return { vector, norm: magnitude(vector) };
+  }
+
+  function controlLookup(key, api, seed, audit) {
+    // The two extra RNGs have no access to the observer's random stream.
+    const draw = api.mulberry32((seed ^ 0x5eed5eed) >>> 0);
+    const fixed = api.mulberry32((seed ^ 0x00c0ffee) >>> 0);
+    const direction = Array.from({length:12}, () => 2 * fixed() - 1);
+    const unit = scaled(direction, 1 / magnitude(direction));
+    let target;
+    function retrieve(state, ctx) {
+      const mesh = ctx.mesh ?? ctx.memorySummaries;
+      const t = ctx.step;
+      const fail = () => { throw Error('Unusable control direction at step ' + t + '.'); };
+      if (!target || !Number.isFinite(target.norm)) fail();
+      // When the reference has no recalled input, every injection is zero.
+      if (!target.norm) { audit.matched++; return undefined; }
+      let v;
+      switch (key) {
+        case 'selfavg': v = ctx.selfModel ?? ctx.smoothedState; break;
+        case 'echo': v = state.latent; break;
+        case 'random': v = mesh[Math.floor(draw() * mesh.length)]?.latent; break;
+        case 'least': {
+          let min = Infinity;
+          for (const node of mesh) {
+            const score = api.alignment(state.latent, node.latent);
+            if (score < min) { min = score; v = node.latent; }
+          }
+          break;
+        }
+        case 'const': v = unit; break;
+        case 'negate': v = scaled(target.vector, -1); break;
+        default: fail();
+      }
+      const n = v && magnitude(v);
+      if (!n || !Number.isFinite(n)) fail();
+      const matched = scaled(v, target.norm / n);
+      const residual = Math.abs(magnitude(matched) - target.norm);
+      if (!(residual <= 16 * Number.EPSILON * target.norm)) fail();
+      audit.maxNormError = Math.max(audit.maxNormError, residual);
+      audit.matched++;
+      // Native input formation multiplies by 0.25 * similarity. Power-of-two
+      // scaling preserves the matched vector through this last multiplication.
+      return { latent: scaled(matched, 4), similarity: 1 };
+    }
+    const controlled = api.controlled(retrieve);
+    return (state, context, ref) => {
+      target = ref;
+      if (key !== 'random' && key !== 'least') {
+        // No stored summary is read or written by the store-free arms.
+        (context.mesh ?? context.memorySummaries).length = 0;
+        if (context.config.mechanisms) context.config.mechanisms.summaries = false;
+        else context.config.ablations.summarize = false;
+      }
+      return controlled(state, context);
+    };
+  }
+
+  function arm(p, seed, control, audit) {
     const modern = p.kind === 'v2';
     const observer = p.kind === 'meter';
     const api = modern ? v2 : observer ? meter : v1;
@@ -126,31 +195,38 @@ function createCore() {
     const step = modern ? api.stepSimulation : api.xiStep;
     const hash = modern ? api.hashState : api.hashPsi;
 
-    function tick(i, intervention, mode) {
+    const alternate = control && controlLookup(control, api, seed, audit);
+    function tick(i, intervention, mode, ref) {
       if (intervention === 'recall') flags.memory = false;
       if (intervention === 'writes') flags[modern ? 'summaries' : 'summarize'] = false;
       const input = p.schedule[i];
       if (observer) context.extra = input.slice();
       else context.config.stimulus = intervention === 'input' && input !== 'pulse' ? mode : input;
-      const result = step(state, context);
+      // Identity forecast made from the previous state, before the engine
+      // sees this observation. Native input generation uses an independent
+      // copy of its per-step RNG, without observer-dependent noise.
+      const raw = observer ? input : api.stimulusVec(context.config.stimulus, i, context.config.D,
+        api.mulberry32((context.seed ^ (i * 2654435761)) >>> 0));
+      const prediction = errorOf(state.latent, raw);
+      const result = ref ? alternate(state, context, ref) : step(state, context);
       state = modern ? result.nextState : result.psi_next;
       const f = result.frame;
       const metrics = {
         coherence: modern ? f.coherenceScore : f.rho,
         confidence: modern ? f.smoothingConfidence : f.reflexConf,
         update: modern ? f.updateMagnitude : f.gammaMag,
-        drift: f.drift, entropy: f.entropy, events: result.events.length, distance: 0,
+        drift: f.drift, entropy: f.entropy, events: result.events.length, distance: 0, prediction,
       };
       if (!Object.values(metrics).every(Number.isFinite) || !state.latent.every(Number.isFinite)) {
         throw Error('Non-finite output at step ' + i + '.');
       }
       return { metrics, latent: state.latent, basin: state.basinId };
     }
-    return { tick, hash: () => hash(state) };
+    return { tick, hash: () => hash(state), reference: () => reference(api, state, context) };
   }
 
   function totals() {
-    return { coherence: 0, confidence: 0, update: 0, drift: 0, entropy: 0, events: 0, distance: 0 };
+    return { coherence: 0, confidence: 0, update: 0, drift: 0, entropy: 0, events: 0, distance: 0, prediction: 0 };
   }
 
   function* pair(p, seed, plan) {
@@ -169,14 +245,35 @@ function createCore() {
     if (verified && base.hash() !== p.hashes[0]) throw Error(hashError(-1));
     const baseline = totals(), intervention = totals(), delta = totals();
     const keys = Object.keys(delta);
+    const benchmark = change === 'recall' && (p.config.ablations ?? p.config.mechanisms).memory;
+    const audit = { matched: 0, active: 0, maxNormError: 0 };
+    const extra = benchmark ? controls.map(key => ({
+      key, observer: arm(p, seed, key, audit),
+      coherence: 0, prediction: 0, deltaCoherence: 0, deltaPrediction: 0,
+    })) : [];
 
     for (let i = 0; i < p.steps; i++) {
+      const ref = benchmark && i > k ? base.reference() : null;
+      if (ref?.norm) audit.active++;
       const x = base.tick(i), y = alt.tick(i, i > k ? change : null, mode);
       if (verified && base.hash() !== p.hashes[i + 1]) throw Error(hashError(i));
       if (i <= k && (base.hash() !== alt.hash() || x.basin !== y.basin ||
           x.latent.some((v, j) => v !== y.latent[j]) ||
           keys.some(key => x.metrics[key] !== y.metrics[key]))) {
         throw Error('Shared history differs at step ' + i + '.');
+      }
+      for (const row of extra) {
+        const z = row.observer.tick(i, null, null, ref);
+        if (i <= k && (row.observer.hash() !== base.hash() ||
+            z.latent.some((v,j) => v !== x.latent[j]) || keys.some(q => z.metrics[q] !== x.metrics[q]))) {
+          throw Error('Shared history differs at step ' + i + '.');
+        }
+        if (i >= a && i <= b) {
+          row.coherence += z.metrics.coherence;
+          row.prediction += z.metrics.prediction;
+          row.deltaCoherence += z.metrics.coherence - x.metrics.coherence;
+          row.deltaPrediction += z.metrics.prediction - x.metrics.prediction;
+        }
       }
       if (i >= a && i <= b) {
         let squared = 0;
@@ -191,7 +288,7 @@ function createCore() {
           delta[key] += y.metrics[key] - x.metrics[key];
         }
       }
-      if ((i + 1) % 128 === 0) yield;
+      if ((i + 1) % (benchmark ? 16 : 128) === 0) yield;
     }
     const baselineEvents = baseline.events, interventionEvents = intervention.events;
     const n = b - a + 1;
@@ -200,11 +297,26 @@ function createCore() {
       intervention[key] /= n;
       delta[key] /= n;
     }
+    let contrasts = null;
+    if (benchmark) {
+      if (audit.matched !== controls.length * (p.steps - k - 1)) throw Error('Missing control injection.');
+      contrasts = {
+        recall: {coherence:baseline.coherence, prediction:baseline.prediction,
+          deltaCoherence:0, deltaPrediction:0, hash:base.hash()},
+        off: {coherence:intervention.coherence, prediction:intervention.prediction,
+          deltaCoherence:delta.coherence, deltaPrediction:delta.prediction, hash:alt.hash()},
+      };
+      for (const row of extra) contrasts[row.key] = {
+        coherence:row.coherence/n, prediction:row.prediction/n, hash:row.observer.hash(),
+        deltaCoherence:row.deltaCoherence/n, deltaPrediction:row.deltaPrediction/n,
+      };
+    }
     return {
+      controls: contrasts, controlAudit: benchmark ? audit : null,
       seed, baseline, intervention, delta, baselineEvents, interventionEvents,
       baselineHash: base.hash(), interventionHash: alt.hash(), verified,
     };
   }
 
-  return { prepare, pair, normalizeSeed: s => v1.seedToInt(s) };
+  return { prepare, pair, controls, normalizeSeed: s => v1.seedToInt(s) };
 }

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const source = fs.readFileSync(path.join(__dirname, "stats.js"), "utf8");
 const createStats = Function('"use strict";' + source + ';return createStats;')();
-const { summarize, bootstrap } = createStats();
+const { summarize, benchmark, bootstrap } = createStats();
 const keys = ["coherence", "confidence", "update", "drift", "entropy", "events", "distance"];
 assert.equal(bootstrap.resamples, 10000);
 assert.equal(bootstrap.level, 0.95);
@@ -17,19 +17,22 @@ function pair(x, target) {
   assert.equal(x.length, 2);
   target.forEach((t, i) => close(x[i], t));
 }
-function run(rows, seed = 0) {
-  const generator = summarize(rows, seed);
+function finish(generator, n) {
   let result, steps = 0;
   while (!(result = generator.next()).done) {
     assert.equal(result.value, ++steps / 200);
   }
-  assert.equal(steps, rows.length ? 200 : 0);
-  assert.deepEqual(Object.keys(result.value), keys);
+  assert.equal(steps, n ? 200 : 0);
   JSON.stringify(result.value, (_, v) => {
     if (typeof v === "number") assert.ok(Number.isFinite(v));
     return v;
   });
   return result.value;
+}
+function run(rows, seed = 0) {
+  const summary = finish(summarize(rows, seed), rows.length);
+  assert.deepEqual(Object.keys(summary), keys);
+  return summary;
 }
 function single(values) {
   const rows = values.map(v => ({ delta: Object.fromEntries(keys.map(k => [k, v])) }));
@@ -138,4 +141,54 @@ close(above.sign.p, 2 ** -50);
 const maxSize = single(Array.from({ length: 4096 }, (_, i) => i % 37 < 13 ? -1 : 1));
 close(maxSize.wilcoxon.p, 1.0132471719598818e-79);
 close(maxSize.sign.p, 9.28827550545802e-81);
-console.log("PASS paired statistics, bootstrap, exact and approximate tests, edge cases and 4096 seeds");
+
+// Adding a metric or changing arm insertion order cannot move the sequence of
+// bootstrap draws. Verify every contrast against the single-pair API above.
+const modes = ["recall", "off", "selfavg", "echo", "random", "least", "const", "negate"];
+const seed = 0x1234abcd;
+const compare = input => finish(benchmark(input, seed), input.length);
+assert.deepEqual(compare(rows), { summary: s, controls: null });
+assert.deepEqual(compare([]), { summary: run([]), controls: null });
+const expanded = rows.map(({ delta }) => ({ delta: { ...delta, prediction: delta.confidence } }));
+const expected = { ...s, prediction: s.confidence };
+assert.deepEqual(compare(expanded), { summary: expected, controls: null });
+assert.deepEqual(finish(summarize(expanded, seed), expanded.length), expected);
+const withArms = expanded.map(({ delta }, i) => {
+  const arms = modes.map((name, m) => {
+    const deltaCoherence = m === 0 ? 0 : m === 1 ? delta.coherence : (m - 3) * delta.events - i;
+    const deltaPrediction = m === 0 ? 0 : m === 1 ? delta.prediction : changes[(i + m) % changes.length];
+    return [name, { coherence: 50 + deltaCoherence, prediction: 200 + deltaPrediction,
+      deltaCoherence, deltaPrediction, hash: "arm-" + m + "-" + i }];
+  });
+  return { delta, controls: Object.fromEntries(arms) };
+});
+const complete = compare(withArms);
+assert.deepEqual(complete.summary, expected);
+assert.deepEqual(finish(summarize(withArms, seed), withArms.length), expected);
+assert.deepEqual(Object.keys(complete.controls), modes);
+assert.deepEqual(complete.controls.off, { coherence: expected.coherence, prediction: expected.prediction });
+assert.equal(complete.controls.recall.coherence.zero, expanded.length);
+assert.deepEqual(complete.controls.recall.prediction.ci, [0, 0]);
+for (const mode of modes) {
+  const isolated = run(withArms.map(({ controls }, i) => ({ delta: {
+    ...rows[i].delta, coherence: controls[mode].deltaCoherence, confidence: controls[mode].deltaPrediction,
+  } })), seed);
+  assert.deepEqual(complete.controls[mode], { coherence: isolated.coherence, prediction: isolated.confidence });
+}
+assert.deepEqual(compare(withArms.map(({ delta, controls }) => ({
+  delta, controls: Object.fromEntries(Object.entries(controls).reverse()),
+}))), complete);
+assert.throws(() => compare([rows[0], expanded[1]]), /prediction/);
+assert.throws(() => compare([expanded[0], withArms[1]]), /control/);
+assert.throws(() => compare([withArms[0], expanded[1]]), /control/);
+const bad = (name, patch) => {
+  const { delta, controls } = withArms[0];
+  return [{ delta, controls: { ...controls, [name]: patch ? { ...controls[name], ...patch } : null } }];
+};
+assert.throws(() => compare(bad("least")), /least/);
+assert.throws(() => compare(bad("selfavg", { prediction: NaN })), /selfavg/);
+assert.throws(() => compare(bad("echo", { deltaCoherence: Infinity })), /echo/);
+assert.throws(() => compare(bad("random", { deltaPrediction: undefined })), /random/);
+assert.throws(() => compare(bad("recall", { deltaPrediction: 1 })), /recall/);
+assert.throws(() => compare(bad("off", { deltaCoherence: 123 })), /Off/);
+console.log("PASS paired statistics, 8 controls, bootstrap, exact and approximate tests, edge cases and 4096 seeds");

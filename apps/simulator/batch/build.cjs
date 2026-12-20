@@ -12,7 +12,7 @@ const js=name=>read(resolve(__dirname,name+'.js'));
 const body=require('./sources.cjs')(read(recall),read(current));
 const src=[js('core').replace('/*__ENGINES__*/',()=>body),js('stats'),js('runtime'),js('view'),js('bridge')].join('\n');
 const meta={
-  version:'1.0.0',
+  version:'1.1.0',
   engines:{
     v1:{repository:'donaldtuttle/qoft-calculus',commit:'0f440d8d45ea078c61f2fe06ee0a6b9b0f2646bd',blob:'e492c1d51ff5f8bf4ee1b7a4ff5a1135440ce6d5'},
     v2:{repository:'donaldtuttle/state-dynamics-engine',commit:'69eb116660069f6871b41b13a868142f2297f794',blob:'ea4a6f3e66d548879535a3aa8b4182496b9242c7'},

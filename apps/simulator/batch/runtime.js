@@ -12,7 +12,7 @@ function batchWorker() {
         self.postMessage({ready:true});
       } else {
         const summary = data.type === 'stats';
-        const gen = summary ? stats.summarize(data.rows,data.seed) : core.pair(source,data.seed,plan);
+        const gen = summary ? stats.benchmark(data.rows,data.seed) : core.pair(source,data.seed,plan);
         let step;
         while (!(step=gen.next()).done) {
           if (summary && Math.round(step.value*200)%4===0) self.postMessage({progress:step.value});
@@ -27,7 +27,7 @@ function batchWorker() {
 
 function buildRunner() {
   const core = createCore(), stats = createStats();
-  const metrics = ['coherence','confidence','update','drift','entropy','events','distance'];
+  const metrics = ['coherence','confidence','update','drift','entropy','events','distance','prediction'];
   const modes = ['basin','align','disrupt','quiet','periodic'];
   const masterRule = 'Weyl32 + fmix32 v1, first word after increment';
   const wait = () => new Promise(resolve => setTimeout(resolve,0));
@@ -124,14 +124,21 @@ function buildRunner() {
     return core.prepare(input,length,runIndex);
   }
   function csv(job) {
+    const fields=['coherence','prediction','deltaCoherence','deltaPrediction','hash'];
+    const enabled=job.plan.intervention==='recall' &&
+      (job.source.config.ablations ?? job.source.config.mechanisms).memory;
+    const extra=enabled ? ['matched','active','maxNormError',
+      ...core.controls.flatMap(k=>fields.map(f=>k+'_'+f))] : [];
     const header=['seed','status','verified','baselineHash','interventionHash','baselineEvents','interventionEvents',
-      ...metrics.flatMap(key=>['baseline_'+key,'intervention_'+key,'delta_'+key]),'deltaEvents','pairedSteps','reason'];
+      ...metrics.flatMap(key=>['baseline_'+key,'intervention_'+key,'delta_'+key]),'deltaEvents','pairedSteps',...extra,'reason'];
     const table=job.seeds.map((seed,i)=>{
       const r=job.done[i];
       if (r.error) return [seed,'excluded',...Array(header.length-3).fill(''),r.error];
       return [seed,'included',r.verified,r.baselineHash,r.interventionHash,r.baselineEvents,r.interventionEvents,
         ...metrics.flatMap(key=>[r.baseline[key],r.intervention[key],r.delta[key]]),
-        r.interventionEvents-r.baselineEvents,job.plan.b-job.plan.a+1,''];
+        r.interventionEvents-r.baselineEvents,job.plan.b-job.plan.a+1,
+        ...(enabled ? [r.controlAudit.matched,r.controlAudit.active,r.controlAudit.maxNormError,
+          ...core.controls.flatMap(k=>fields.map(f=>r.controls[k][f]))] : []),''];
     });
     return [header,...table].map(row=>row.map(v=>typeof v==='string' && /[",\r\n]/.test(v)
       ? '"'+v.replaceAll('"','""')+'"' : String(v)).join(',')).join('\r\n')+'\r\n';
@@ -169,7 +176,7 @@ function buildRunner() {
     };
     const exclude=(seed,e)=>{
       // Never pass through imported text or parser messages.
-      const known=/^(Recorded baseline hash mismatch at (?:step -?\d+|the initial state \(step -1\))\.|Shared history differs at step \d+\.|Initial states differ\.|Non-finite output at step \d+\.)$/;
+      const known=/^(Recorded baseline hash mismatch at (?:step -?\d+|the initial state \(step -1\))\.|Shared history differs at step \d+\.|Initial states differ\.|Unusable control direction at step \d+\.|Non-finite output at step \d+\.)$/;
       if (!known.test(e.message)) throw Error('The paired engine run failed. No result was saved.');
       return {seed,error:e.message};
     };
@@ -178,15 +185,23 @@ function buildRunner() {
       if (source.sourceHashError && !seeds.includes(source.seed)) {
         excluded.push({seed:source.seed,error:source.sourceHashError,sourceOnly:true});
       }
-      let summary=null;
+      let batch=null;
       progress(.85,'bootstrap',true);
       if (rows.length) {
-        summary=worker ? await worker.request({type:'stats',rows,seed:plan.bootstrapSeed},infer)
-          : await nextFrame(stats.summarize(rows,plan.bootstrapSeed),infer);
+        batch=worker ? await worker.request({type:'stats',rows,seed:plan.bootstrapSeed},infer)
+          : await nextFrame(stats.benchmark(rows,plan.bootstrapSeed),infer);
       }
       if (job.cancelled) return {cancelled:true};
+      const {summary=null,controls=null}=batch || {};
+      const controlAudit=controls ? rows.reduce((total,row)=>{
+        const audit=row.controlAudit;
+        total.matched+=audit.matched;
+        total.active+=audit.active;
+        total.maxNormError=Math.max(total.maxNormError,audit.maxNormError);
+        return total;
+      },{matched:0,active:0,maxNormError:0}) : null;
       progress(1,'Complete',true);
-      return {rows,excluded,verified:rows.filter(r=>r.verified).length,summary,execution,cancelled:false};
+      return {rows,excluded,verified:rows.filter(r=>r.verified).length,summary,controls,controlAudit,execution,cancelled:false};
     };
     const drain=async worker=>{
       let slice=performance.now();

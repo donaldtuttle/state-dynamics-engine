@@ -15,6 +15,18 @@ function between(text, start, end) {
   return text.slice(i + start.length, j);
 }
 
+// The controlled path reuses the pinned step function verbatim with just
+// its retrieval dependency supplied lexically. Neither the ordinary step
+// nor the original source file is rewritten. No runtime code generation.
+function withRetrieval(text, step, lookup) {
+  const start = text.indexOf('function ' + step + '(');
+  const end = text.indexOf('\n}', start) + 2;
+  const fn = text.slice(start, end);
+  if (start < 0 || end < 2 || !fn.includes('const rec = ' + lookup + '(') ||
+      !fn.includes('frame, events };')) throw Error('Unexpected observer step');
+  return 'function controlled(' + lookup + ') { return ' + fn + '; }';
+}
+
 module.exports = function sources(recall, v2) {
   pinned('recall.html', recall, '7db227e7b82766fd00a3c9286da6e5a953e441cf9606e4ded56ee2765d97d484');
   pinned('v2/engine.js', v2, '9a7d12b95489a7c5db7aa59c405b4ba939fa3d1d241f1c79e61212b080a16300');
@@ -26,14 +38,17 @@ module.exports = function sources(recall, v2) {
     '// QOFT / QOSMOS, Donald Tuttle, MPL-2.0. Native and fixed-token implementations',
     '// from AI Meter recall.html, based on https://github.com/donaldtuttle/qoft-calculus/tree/0f440d8',
     'const v1 = (() => {', legacy,
-    'return { createSession, restoreSession, seedToInt, initCtx, initPsi, warmStartSelfModel, xiStep, hashPsi };',
+    withRetrieval(legacy, 'xiStep', 'recall'),
+    'return { createSession, restoreSession, seedToInt, initCtx, initPsi, warmStartSelfModel, xiStep, hashPsi, controlled, recall, stimulusVec, mulberry32, alignment };',
     '})();',
     'const meter = (() => {', meter,
-    'return { readMeter, replay, syntheticMeter, initCtx, initPsi, warmStartSelfModel, xiStep, hashPsi };',
+    withRetrieval(meter, 'xiStep', 'recall'),
+    'return { readMeter, replay, syntheticMeter, initCtx, initPsi, warmStartSelfModel, xiStep, hashPsi, controlled, recall, mulberry32, alignment };',
     '})();',
     v2.slice(0, v2.indexOf('const SDV2 = (() => {')),
     'const v2 = (() => {', current,
-    'return { createSession, replay, createContext, createInitialState, initializeSmoothedState, stepSimulation, hashState };',
+    withRetrieval(current, 'stepSimulation', 'retrieveSimilarMemory'),
+    'return { createSession, replay, createContext, createInitialState, initializeSmoothedState, stepSimulation, hashState, controlled, recall: retrieveSimilarMemory, stimulusVec, mulberry32, alignment };',
     '})();',
   ].join('\n');
   // The non-ASCII characters in these pinned sources occur in strings and

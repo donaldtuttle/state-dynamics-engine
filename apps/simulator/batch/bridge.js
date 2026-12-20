@@ -100,10 +100,25 @@ function createController(current) {
         unit:'seed',primary:job.plan.primary,exploratory:runner.metrics.filter(k=>k!==job.plan.primary),
         direction:'intervention minus baseline',eventScale:'events per step; raw counts also in CSV',
         distance:'Euclidean separation per step against the same-seed baseline, nonnegative',
+        prediction:'L2 of entering latent vs current clean 12D observation, before noise, recall or update. Lower is better.',
+        coherence:'Internal state-input alignment and steering. Alone it cannot establish memory utility or correctness.',
+        controls:result.controls,controlAudit:result.controlAudit,
+        controlProtocol:result.controls ? {
+          reference:'Recall ON per seed and step. All contrasts subtract ON. Zero strength means no injection.',
+          strength:'L2 of the actual reference injection. Six rescaled directions, including reversed reference.',
+          random:'Mulberry32(seed XOR 0x5eed5eed), uniform index into own current summaries on active steps',
+          least:'Minimum alignment to entering state in own summaries, first on ties',
+          selfavg:'Updated running state, no store after cutoff',echo:'Entering state, no store after cutoff',
+          const:'One normalized 12-vector of 2u-1 using Mulberry32(seed XOR 0x00c0ffee)',
+          negate:'Opposite of the reference injection',role:'Controls are exploratory'
+        } : null,
         execution:result.execution,summary:result.summary,excluded:result.excluded,
         verified:result.verified,rowsSha256:checksum,browser:navigator.userAgent,timestamp:new Date().toISOString()};
       if (pendingReplay && same(job.plan,pendingReplay.plan)) {
-        result.matched=same(result.summary,pendingReplay.summary) && checksum===pendingReplay.rowsSha256 &&
+        result.matched=same(result.controls,pendingReplay.controls) &&
+          same(result.controlAudit,pendingReplay.controlAudit) &&
+          same(manifest.controlProtocol,pendingReplay.controlProtocol) &&
+          same(result.summary,pendingReplay.summary) && checksum===pendingReplay.rowsSha256 &&
           same(result.excluded,pendingReplay.excluded) && result.verified===pendingReplay.verified;
       }
       return result;

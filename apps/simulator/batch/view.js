@@ -97,6 +97,38 @@ function mountBatch(root, api) {
     #metricRows small{font-size:11px}
     #metricRows .mono{font-size:12px;text-align:right}
     #metricRows button[aria-pressed=true] small{color:var(--gold)}
+    .fork-fields{grid-template-columns:1.85fr 1fr}
+    #control-results{container-type:inline-size}
+    #control-results table{table-layout:fixed;width:100%;border-collapse:collapse;margin:14px 0 10px;background:#0e0f13}
+    #control-results th,#control-results td{padding:8px 12px;border-bottom:1px solid var(--line);text-align:right;font-weight:500}
+    #control-results th:first-child{width:30%;text-align:left;font-size:13px}
+    #control-results thead th{font-size:13px;background:#1e1f25;color:var(--ink);vertical-align:top}
+    #control-results tbody tr[data-control=recall]{background:#17181d}
+    #control-results tbody tr[data-control=off]{background:#242118;color:var(--gold)}
+    #control-results tbody tr:hover{background:#24252d}
+    #control-results td{font:500 14px/1.4 var(--mono)}
+    #control-results th small{margin-top:2px;font-weight:400}
+    #control-results .control-ci{display:flex;justify-content:flex-end;flex-wrap:wrap;column-gap:4px;font:400 12px/1.45 var(--mono);margin-top:2px}
+    #control-results .control-ci span{white-space:nowrap}
+    #control-results .control-negative{font-family:var(--mono)}
+    #control-results details{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+    #control-results dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin-top:10px}
+    #control-results dt{color:var(--ink);font-weight:500;margin:0}
+    #control-results dd{color:var(--muted);font-family:inherit;font-size:13px;font-weight:400}
+    #controlAudit{margin-top:8px}
+    @container(max-width:630px){
+      #control-results th,#control-results td{padding:7px 6px}
+      #control-results th:first-child{width:31%}
+      #control-results th:first-child,#control-results thead th{font-size:12px}
+      #control-results th small{font-size:11px}
+      #control-results td{font-size:13px}
+      #control-results .control-ci{font-size:11px}
+    }
+    @container(max-width:360px){
+      #control-results th,#control-results td{padding:6px 4px}
+      #control-results td{font-size:12px}
+      #control-results .control-ci{font-size:10.5px}
+    }
     details summary{font-weight:500}
     details ul{max-height:240px;overflow:auto;padding:8px 0 0 18px;color:var(--muted);font-size:13px}
     details li+li{margin-top:6px}
@@ -129,7 +161,7 @@ function mountBatch(root, api) {
         <div>
           <span class="kicker">Paired observer seeds</span>
           <h1>Batch comparison</h1>
-          <p>Compare two paths for each observer seed.</p>
+          <p>Compare paired paths for each observer seed.</p>
         </div>
         <div class="row">
           <button id="loadManifest">Load manifest</button>
@@ -184,16 +216,17 @@ function mountBatch(root, api) {
               <button type="button" id="recorded" hidden>Use recorded seed</button>
             </div>
             <div class="group rule">
-              <div class="two">
+              <div class="two fork-fields">
                 <label>Intervention
-                  <select id="intervention">
-                    <option value="recall">Recall off</option>
+                  <select id="intervention" aria-describedby="controlSetup">
+                    <option value="recall" id="recallChoice">Recall off + controls</option>
                     <option value="writes">Writes off</option>
                     <option value="input" id="forkChoice">Change input</option>
                   </select>
                 </label>
                 <label>After step k<input type="number" id="k" min="-1" step="1"></label>
               </div>
+              <small id="controlSetup" hidden></small>
               <label id="modeField" hidden>Input mode
                 <select id="mode">
                   <option value="basin">Basin</option>
@@ -215,6 +248,7 @@ function mountBatch(root, api) {
                   <option value="">Choose before running</option>
                 </select>
               </label>
+              <small id="metricHelp" hidden></small>
               <label>Bootstrap seed<input id="bootstrapSeed" value="20261220" spellcheck="false"></label>
               <small>95% percentile interval from 10,000 resamples across seeds. Other metrics are exploratory.</small>
             </div>
@@ -275,6 +309,38 @@ function mountBatch(root, api) {
                 <ul id="reasons"></ul>
               </details>
             </section>
+            <section class="panel" id="control-results" hidden aria-labelledby="controlTitle">
+              <div class="between">
+                <h2 id="controlTitle">Recall benchmark</h2>
+                <span id="controlN" class="tag"></span>
+              </div>
+              <p id="controlScope"></p>
+              <p>Each change is the arm minus Recall ON for the same seed. Intervals are 95% bootstrap CIs for the means.</p>
+              <table aria-label="Eight recall arms compared with Recall ON">
+                <thead>
+                  <tr>
+                    <th scope="col">Arm<small>Seeds with &Delta;&rho; &lt; 0</small></th>
+                    <th scope="col">Mean &Delta;&rho;<small>Internal alignment</small></th>
+                    <th scope="col">Mean &Delta; error<small>External prediction</small></th>
+                  </tr>
+                </thead>
+                <tbody id="controlRows"></tbody>
+              </table>
+              <small id="controlGuide"></small>
+              <small id="controlAudit"></small>
+              <details>
+                <summary>How the controls choose a direction</summary>
+                <p>The six controls use the same seed&rsquo;s Recall ON injection norm at each step after the cutoff. A zero injection stays zero.</p>
+                <dl>
+                  <dt>Running average</dt><dd>The arm&rsquo;s updated running average of its own state. No memory store is used after the cutoff.</dd>
+                  <dt>State echo</dt><dd>The arm&rsquo;s entering state, without a memory store.</dd>
+                  <dt>Random memory</dt><dd>A uniform seeded pick from the arm&rsquo;s own evolving store.</dd>
+                  <dt>Least similar</dt><dd>The entry in the arm&rsquo;s own store least aligned with its entering state.</dd>
+                  <dt>Fixed direction</dt><dd>One randomly seeded unit direction held fixed for the run.</dd>
+                  <dt>Reversed memory</dt><dd>The exact opposite of the Recall ON vector.</dd>
+                </dl>
+              </details>
+            </section>
             <section class="panel" id="distribution">
               <div class="between">
                 <h2 id="metricName"></h2>
@@ -324,17 +390,29 @@ function mountBatch(root, api) {
     return el
   }
   const metricNames = {
-    coherence:'Coherence', confidence:'Smoothing confidence / P_Conf',
+    coherence:'Coherence (\u03c1) \u00b7 internal', prediction:'Prediction error \u00b7 external',
+    confidence:'Smoothing confidence / P_Conf',
     update:'Update magnitude', drift:'Drift', entropy:'Entropy',
     events:'Projection / collapse rate', distance:'12D Euclidean distance'
   }
   const interventions = {recall:'Recall off',writes:'Writes off',input:'Change input'}
+  const controlNames = {
+    recall:'Recall ON',off:'Recall OFF',selfavg:'Running average',echo:'State echo',
+    random:'Random memory',least:'Least similar',const:'Fixed direction',negate:'Reversed memory'
+  }
+  const metricHelp = {
+    coherence:'Coherence (\u03c1) is an internal measure of state-input alignment and steering. Alone, it cannot establish memory utility or correctness.',
+    prediction:'External prediction error is the mean 12D Euclidean distance from the entering state to the raw input at that step, before any update, noise or recall. Lower is better. It does not measure token correctness.'
+  }
   const dash='\u2014', mid=' \u00b7 ', delta='\u0394'
   const label = (n,s) => n+' '+s+(n===1?'':'s')
   const steps = (a,b) => (b-a+1)+' paired steps (autocorrelated)'
   const windowText = (a,b) => '['+a+', '+b+']'
   const describe = plan => (plan.intervention==='input'?'Input '+plan.mode:interventions[plan.intervention])+
     (plan.k===-1?' from the start':' after step '+plan.k)
+  const predictionHelp = () => $('intervention').value==='input'
+    ? ' An input fork changes the target. Each arm is scored against its own raw input.'
+    : ' The first intervention step still uses a shared forecast. The error can first change one step later.'
   const direction = key => key==='distance'
     ? 'Mean Euclidean distance between the two 12D states across the selected steps.'
     : delta+' = intervention minus baseline, averaged over the selected steps.'+
@@ -405,6 +483,15 @@ function mountBatch(root, api) {
       'Up to 4,096 distinct seeds. The engine treats 0x names as text. Decimal entries are numbers.':
       'Up to 4,096 distinct seeds. Use unsigned 32-bit decimal numbers.')
     $('modeField').hidden=$('intervention').value!=='input'
+    const memoryOff=source?.config?.mechanisms?.memory===false || source?.config?.ablations?.memory===false
+    set('recallChoice',memoryOff?'Recall off':'Recall off + controls')
+    $('controlSetup').hidden=$('intervention').value!=='recall'
+    set('controlSetup',memoryOff
+      ? 'Memory is already off in this source. The paired run is available, but the six controls are unavailable.'
+      : 'Eight arms run together. Recall OFF vs ON is the main comparison. Six exploratory controls match the Recall ON injection strength after step k.')
+    const help=metricHelp[$('primary').value]
+    $('metricHelp').hidden=!help
+    set('metricHelp',help?help+($('primary').value==='prediction'?predictionHelp():''):'')
     set('direction',direction($('primary').value))
     try {
       const count=seedCount(seedPlan())
@@ -442,7 +529,8 @@ function mountBatch(root, api) {
     activePlan=report=selectedMetric=null
     $('results').hidden=$('work').hidden=true
     $('preview').hidden=false
-    for(const id of ['chart','metricRows','stats','reasons','error','status','matched'])$(id).replaceChildren()
+    $('control-results').hidden=true
+    for(const id of ['chart','metricRows','stats','reasons','error','status','matched','controlRows','controlAudit','controlN','controlScope'])$(id).replaceChildren()
   }
   function lock(value) {
     busy=value
@@ -594,7 +682,7 @@ function mountBatch(root, api) {
     set('metricName',metricNames[key])
     set('metricRole',key===activePlan.primary?'Primary':'Exploratory')
     set('interpretation',direction(key)+(distance?
-      ' Distance is nonnegative. Its sign tests have no directional interpretation.':''))
+      ' Distance is nonnegative. Its sign tests have no directional interpretation.':metricHelp[key]?' '+metricHelp[key]+(key==='prediction'?predictionHelp():''):''))
     for(const button of $('metricRows').children)button.setAttribute('aria-pressed',String(button.value===key))
     $('numbers').hidden=!s?.n
     $('unavailable').hidden=!!s?.n
@@ -623,6 +711,47 @@ function mountBatch(root, api) {
       '. Two-sided tests omit zero differences. Wilcoxon method '+(rank||dash)+'. '+dash+' means unavailable.')
     histogram()
   }
+  function showControls() {
+    const {controls,controlAudit:audit}=report
+    $('control-results').hidden=!controls
+    if(!controls)return
+    set('controlN','8 arms'+mid+label(report.rows.length,'seed'))
+    set('controlScope','Primary outcome for Recall OFF vs ON is '+metricNames[activePlan.primary]+
+      '. All other outcomes and control contrasts are exploratory.')
+    set('controlGuide',metricHelp.coherence+' '+metricHelp.prediction+predictionHelp())
+    const value=v=>Number.isFinite(v)?v.toFixed(6):dash
+    function measure(summary,cls) {
+      const td=node('td')
+      td.append(node('span',value(summary?.mean),cls))
+      const bounds=node('small',null,'control-ci')
+      const ci=summary?.ci
+      if(ci?.length===2 && ci.every(Number.isFinite)) {
+        // Keep each bound intact when the interval wraps on narrow screens.
+        bounds.append(node('span','['+fmt(ci[0])+','),' ',node('span',fmt(ci[1])+']'))
+      } else bounds.textContent=dash
+      td.append(bounds)
+      return td
+    }
+    const rows=Object.entries(controlNames).map(([mode,name])=>{
+      const tr=node('tr')
+      tr.setAttribute('data-control',mode)
+      const arm=controls[mode]
+      const heading=node('th',name)
+      heading.scope='row'
+      const count=node('small')
+      count.append(node('span',arm?.coherence?.negative??dash,'control-negative'),
+        ' of '+(arm?.coherence?.n??dash))
+      heading.append(count)
+      tr.append(heading,measure(arm?.coherence,'control-mean'),measure(arm?.prediction,'control-error'))
+      return tr
+    })
+    $('controlRows').replaceChildren(...rows)
+    $('controlAudit').className=audit?.active===0?'warn':''
+    set('controlAudit',!audit?'':audit.active===0?
+      'Recall ON had no nonzero injections after the cutoff. No directions were tested.':
+      audit.matched+' norm matches across six controls'+mid+audit.active+' nonzero Recall ON steps across seeds'+mid+
+      'Maximum norm error '+(Number.isFinite(audit.maxNormError)?audit.maxNormError.toExponential(2):dash)+'.')
+  }
   function results() {
     const {summary,rows,excluded=[],verified=0,matched}=report
     const plan=activePlan
@@ -632,7 +761,8 @@ function mountBatch(root, api) {
     set('resultTitle',label(rows.length,'seed')+' included'+mid+excludedCount+' excluded')
     set('resultPlan',describe(plan)+mid+windowText(plan.a,plan.b)+mid+steps(plan.a,plan.b)+' per seed.')
     set('verification',(rows.length?'Shared history checked for each included seed. ':'')+
-      (verified?label(verified,'baseline')+' matched recorded hashes.':'No matching recorded seed hashes.'))
+      (verified?label(verified,'baseline')+' matched recorded hashes.':'No matching recorded seed hashes.')+
+      (source.kind==='meter'?'':' Native state hashes cover selected fields with floating-point values rounded to six decimals.'))
     set('matched',matched===true?'Results match the manifest.':matched===false?'Results differ from the manifest.':'')
     $('matched').className=matched===false?'warn':'gold'
     $('exclusions').hidden=!excluded.length
@@ -640,6 +770,7 @@ function mountBatch(root, api) {
     set('exclusionLabel',excludedCount===excluded.length?'Excluded seeds ('+excludedCount+')':'Exclusions and source checks')
     $('reasons').replaceChildren(...excluded.map(item=>node('li','Seed '+item.seed+
       (item.sourceOnly?' (outside the selected seeds)':'')+mid+item.error)))
+    showControls()
     $('distribution').hidden=$('allMetrics').hidden=!rows.length||!summary
     if($('distribution').hidden)return
     const keys=[plan.primary,...Object.keys(metricNames).filter(k=>k!==plan.primary)]

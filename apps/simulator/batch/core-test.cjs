@@ -27,7 +27,7 @@ function run(p, seed = p.seed, plan = normal) {
     yields++;
     next = it.next();
   }
-  assert.equal(yields, Math.floor(p.steps / 128));
+  assert.equal(yields, Math.floor(p.steps / (next.value.controls ? 16 : 128)));
   return next.value;
 }
 
@@ -71,6 +71,13 @@ for (const [kind, api] of Object.entries({ v1, v2 })) {
       altered.stepMany(p.steps);
       const x = altered.exportData();
       assert.equal(r.baselineHash, g.hashes.at(-1));
+      if (intervention === 'recall') {
+        assert.equal(r.controlAudit.matched, p.steps * 6);
+        assert.ok(r.controlAudit.active > 0 && r.controlAudit.active < p.steps);
+        assert.ok(r.controlAudit.maxNormError <= 1e-14);
+        assert.equal(r.controls.recall.hash, r.baselineHash);
+        assert.equal(r.controls.off.hash, r.interventionHash);
+      } else assert.equal(r.controls, null);
       assert.equal(r.interventionHash, x[hash]);
       assert.equal(r.verified, true);
       assert.equal(r.baselineEvents, data.eventHistory.total);
@@ -157,12 +164,14 @@ test('fixed-token Meter anchor across all 256 independent observer seeds', () =>
   assert.equal(p.steps, 160);
   const [a,b] = anchor.window;
   const plan = { intervention: 'recall', k: anchor.recallOffAfterStep, a, b };
-  const deltas = [];
+  const deltas = [], rows = [];
   for (let seed = anchor.observerSeeds[0]; seed <= anchor.observerSeeds[1]; seed++) {
     const r = run(p, seed, plan);
     assert.equal(r.verified, false);
+    rows.push(r);
     deltas.push(r.delta.coherence);
   }
+  checkBenchmark(rows, [-0.045181973, -0.000017477, -0.000100109, 0.000010162, -0.000009734, -0.047177192, -0.093359172]);
   assert.equal(deltas.length, anchor.nSeeds);
   assert.equal(deltas.filter(d => d < 0).length, anchor.negative);
   assert.equal((deltas.reduce((a,b) => a + b) / deltas.length).toFixed(6), anchor.meanDelta6);
@@ -203,4 +212,71 @@ test('rejects an invalid seed, intervention, measurement range or input mode', (
   ]) assert.throws(() => run(p, 0, { ...normal, ...patch }));
   const fresh = prepare(v2.createSession().exportData(), 64);
   assert.throws(() => run(fresh, 0, { ...normal, intervention: 'input', mode: 'pulse' }), /mode/);
+});
+
+// Reference values independently obtained with a separate injection harness
+// using the same fixed synthetic sequence. One number per paired seed.
+function checkBenchmark(rows, means) {
+  const order = ['off','selfavg','echo','random','least','const','negate'];
+  const stats = load(read(resolve(__dirname,'stats.js')) + '\nreturn createStats();');
+  const it = stats.benchmark(rows, anchor.bootstrapSeed);
+  let out;
+  do { out = it.next(); } while (!out.done);
+  const arms = out.value.controls;
+  for (const row of rows) {
+    assert.equal(row.controlAudit.active, 41);
+    assert.equal(row.controlAudit.matched, 246);
+    assert.ok(row.controlAudit.maxNormError < 1e-14);
+    assert.equal(row.controls.recall.deltaCoherence, 0);
+    assert.equal(row.controls.off.deltaPrediction, row.delta.prediction);
+  }
+  for (const [i,key] of order.entries()) {
+    const {coherence, prediction} = arms[key];
+    assert.ok(Math.abs(coherence.mean - means[i]) < 1e-9, key);
+    assert.equal(coherence.n, 256);
+    assert.equal(prediction.n, 256);
+    console.log(key, 'mean, interval, negatives', coherence.mean, coherence.ci, coherence.negative,
+      'external error change', prediction.mean, prediction.ci, prediction.negative);
+  }
+  assert.equal(arms.off.prediction.negative, 256);
+  assert.equal(arms.off.coherence.negative, 256);
+  assert.ok(Math.abs(arms.selfavg.coherence.mean) < 0.0002);
+  assert.ok(Math.abs(arms.echo.coherence.mean) < 0.0002);
+  assert.ok(Math.abs(arms.const.coherence.mean - arms.off.coherence.mean) < 0.003);
+}
+
+test('independent Mulberry32 seed list with matched strengths', () => {
+  const next = meter.mulberry32(0x20261220);
+  const seeds = Array.from({length:256}, () => Math.floor(next() * 4294967296) >>> 0);
+  assert.equal(new Set(seeds).size, 256);
+  const p = prepare(null);
+  const rows = seeds.map(seed => run(p, seed, {intervention:'recall', k:118, a:119, b:159}));
+  checkBenchmark(rows, [-0.045282815,-0.000019308,-0.000101980,0.000013688,0.000009163,-0.045493686,-0.093906320]);
+});
+
+test('forecast uses the incoming state and raw stimulus before noise and intervention', () => {
+  const p = prepare(null), seed = 120202;
+  const ctx = meter.initCtx('local', seed);
+  let state = meter.initPsi('token', seed);
+  meter.warmStartSelfModel(state, ctx);
+  for (let i = 0; i < 119; i++) {
+    ctx.extra = p.schedule[i].slice();
+    state = meter.xiStep(state, ctx).psi_next;
+  }
+  const expected = Math.hypot(...p.schedule[119].map((v,j) => state.latent[j] - v));
+  const first = run(p, seed, {intervention:'recall', k:118, a:119, b:119});
+  for (const arm of Object.values(first.controls)) {
+    assert.equal(arm.deltaPrediction, 0);
+    assert.ok(Math.abs(arm.prediction - expected) < 1e-14);
+  }
+  const second = run(p, seed, {intervention:'recall', k:118, a:120, b:120});
+  assert.notEqual(second.delta.prediction, 0);
+  const short = run({...p,steps:8}, seed, {intervention:'recall', k:-1, a:0, b:7});
+  assert.equal(short.controlAudit.active, 0);
+  for (const arm of Object.values(short.controls)) {
+    assert.equal(arm.deltaCoherence, 0);
+    assert.equal(arm.deltaPrediction, 0);
+  }
+  p.config.ablations.memory = false;
+  assert.equal(run(p, seed).controls, null);
 });
