@@ -29,6 +29,8 @@ Self-steering can raise coherence while increasing tracking error. With the 256 
 
 On those same steps, a constant zero vector scores 0.938668 mean error, below Recall ON (1.147409), OFF (1.132504) and fixed direction (1.132662). Zero uses no history. A smaller state can reduce this distance even when it supplies no useful forecast. Neither score establishes whether stored content helps on an independent task. That requires a separate outcome, such as forecasting a held-out continuation of a repeating sequence against a memory-free baseline.
 
+The [seven MEMORY-FORECAST studies](https://github.com/donaldtuttle/R12-app/tree/main/docs/memory-forecast) followed up with held-out synthetic tasks on the R12 v1 external-input adapter. They found no practical forecast gain in the first two tasks. A separate reader could use information in the stored records. The [exploratory MF-6 code review and analysis](https://github.com/donaldtuttle/R12-app/tree/main/docs/memory-forecast/exploratory) shows which records the native lookup actually selected. The results do not evaluate the Lab v2 path.
+
 ## Matched controls
 
 The normal ON and OFF runs follow the original step function. Each additional arm has its own causal state and shares the exact prefix through k. At each later step, ON supplies the reference vector (0.25 times similarity times the recalled summary). Only its length is shared with directional controls, except for the explicitly reversed reference. This design tests direction conditional on ON strength. It does not establish that the same magnitude schedule can be produced without a store.

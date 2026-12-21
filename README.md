@@ -224,6 +224,15 @@ npm run test:memory-policy
 npm run probe:memory-policy -- --json /tmp/memory-policy-full.json
 ```
 
+### R12 v1 adapter studies
+
+The [MEMORY-FORECAST series](https://github.com/donaldtuttle/R12-app/tree/main/docs/memory-forecast) used the external-input v1 adapter in
+[Batch 1.1.1](apps/simulator/batch/README.md). Its seven tests separate
+forecasting, reading stored summaries and choosing a summary by similarity.
+The [exploratory analysis of saved MF-6 states](https://github.com/donaldtuttle/R12-app/tree/main/docs/memory-forecast/exploratory) shows
+why a recent summary often won. These results apply to the tested v1 adapter
+and synthetic tasks. The v2 reference engine is a separate implementation.
+
 ## Verify and build
 
 The separate [SINGLE-TRAJECTORY-1 proposal](experiments/single-trajectory-1/README.md)
